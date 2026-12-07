@@ -1,0 +1,18 @@
+# build output
+build/
+.vs/
+out/
+*.user
+
+# generated renders (recreated by `ctest`: music demos + analysis figures)
+output/
+roomcli-out/
+
+# third-party / not redistributable
+ThirdParty/JUCE/
+research/*.pdf
+*.mp3
+Sp26 - Acoustics and Psychoacoustics Project_docx.pdf
+
+# personal reference
+room_pic.png
