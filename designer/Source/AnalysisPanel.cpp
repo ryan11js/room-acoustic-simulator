@@ -284,13 +284,13 @@ void AnalysisPanel::refreshTable()
         return;
     }
     const auto& sim = *doc.sim;
-    t << doc.room.name << "   V = " << juce::String (sim.mesh.volume, 2) << " m3,  S = " << juce::String (sim.mesh.totalArea, 1) << " m2\n";
+    t << doc.room.name << "   V = " << acoustics::Units::volume (sim.mesh.volume) << ",  S = " << acoustics::Units::area (sim.mesh.totalArea) << "\n";
     t << (sim.mesh.isShoebox ? juce::String ("Shoebox lattice ISM")
                          : "General ISM order " + juce::String (sim.ism.orderUsed)
                            + (sim.ism.minorSurfaces > 0 ? " (small faces " + juce::String (sim.ism.minorOrderUsed) + ")" : juce::String())) << ", "
       << sim.totalPaths << " paths, " << sim.rays.rays << " rays (" << juce::String (sim.rays.meanReflections, 1) << " refl. avg), "
       << juce::String (sim.computeSeconds, 2) << " s\n";
-    t << "Schroeder frequency " << (int) sim.schroederFrequency << " Hz, receiver radius " << juce::String (sim.receiverRadiusM, 2) << " m\n";
+    t << "Schroeder frequency " << (int) sim.schroederFrequency << " Hz, receiver radius " << acoustics::Units::small (sim.receiverRadiusM) << "\n";
     for (auto& w : sim.warnings) t << "WARNING: " << s (w) << "\n";
     if (computing) t << "\n(computing impulse responses...)\n";
     if (result != nullptr)

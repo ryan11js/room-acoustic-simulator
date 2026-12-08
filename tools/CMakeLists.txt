@@ -1,5 +1,5 @@
 juce_add_console_app(roomcli PRODUCT_NAME "roomcli")
-target_sources(roomcli PRIVATE roomcli.cpp DemoFigures.cpp)
+target_sources(roomcli PRIVATE roomcli.cpp DemoFigures.cpp Measurement.cpp)
 target_compile_definitions(roomcli PRIVATE ${ACOUSTICS_COMMON_DEFS} JUCE_STANDALONE_APPLICATION=1)
 target_link_libraries(roomcli
     PRIVATE

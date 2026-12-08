@@ -476,6 +476,111 @@ void testDetailedGeometry()
            fmt ("(ISM %.4f + rays %.4f) / all-rays %.4f", eIsm, eSplit, eAll) + fmt (" = %.3f", ratio));
 }
 
+// ---------------------------------------------------------------------------------------------
+/** The direct sound must carry the speaker's full low-cut response. Its buffer ends a few samples
+    after the arrival; cutting the IIR ringing off there once left a -5 dB shelf below ~500 Hz
+    instead of the high-pass. */
+void testSpeakerLowCut()
+{
+    std::printf ("Speaker low cut and cabinet check\n");
+    RoomModel m;
+    m.materials = { flatMaterial ("absorber", 1.0, 0.0) };
+    m.scene.solids.push_back (makeBox ("Free field", SolidRole::Shell, { 0, 0, 0 }, { 40, 40, 40 }, six ("absorber")));
+    Speaker s = omniSpeaker ({ 20, 18, 20 });
+    s.highPassHz = 80;
+    Listener l;
+    l.position = { 20, 20, 20 };
+    m.listeners = { l };
+    m.settings.rayCount = 0;
+    m.settings.maxTimeS = 0.3;
+    IRSynthesizer synth;
+    SynthParams sp;
+    sp.mode = ReceiverMode::Omni;
+    MixSettings directOnly;
+    directOnly.earlyGain = 0;
+    directOnly.lateGain = 0;
+    auto level = [] (const Curve& c, double f)
+    {
+        size_t best = 0;
+        for (size_t i = 0; i < c.x.size(); ++i)
+            if (std::abs (std::log (c.x[i] / f)) < std::abs (std::log (c.x[best] / f))) best = i;
+        return c.y[best];
+    };
+    for (auto shape : { HighPassShape::Crossover, HighPassShape::Vented })
+    {
+        s.highPassShape = shape;
+        m.speakers = { s };
+        auto sim = simulateRoom (m);
+        const auto out = mixAllSpeakers (synth.synthesize (*sim, m, sp), directOnly);
+        const auto mag = magnitudeResponseDb (out[0], 48000.0, 20.0, 2000.0, 96);
+        const double ref = level (mag, 1000.0);
+        const double g40 = level (mag, 40.0) - ref, g80 = level (mag, 80.0) - ref, g250 = level (mag, 250.0) - ref;
+        const bool lr4 = shape == HighPassShape::Crossover;
+        const double e40 = lr4 ? -24.6 : -24.1, e80 = lr4 ? -6.0 : -3.0;
+        check (std::abs (g40 - e40) < 1.5 && std::abs (g80 - e80) < 0.7 && std::abs (g250) < 0.5,
+               std::string ("direct sound has the full ") + (lr4 ? "LR4 crossover" : "vented-box (B4)") + " low cut",
+               fmt ("40 Hz %+.1f, 80 Hz %+.1f, 250 Hz %+.2f dB re 1 kHz", g40, g80, g250));
+    }
+
+    // a speaker placed on the front face of a box (its "cabinet") is flagged
+    m.scene.solids.push_back (makeBox ("Cabinet", SolidRole::Obstacle, { 19.9, 17.7, 19.85 }, { 20.1, 17.99, 20.15 }, six ("absorber")));
+    s.yawDeg = 0;   // aim +Y, away from the box
+    m.speakers = { s };
+    auto sim = simulateRoom (m);
+    bool warned = false;
+    for (auto& w : sim->warnings) warned = warned || w.find ("own cabinet") != std::string::npos;
+    check (warned, "speaker sitting on a box face gets the 'own cabinet' warning");
+}
+
+// ---------------------------------------------------------------------------------------------
+void testClassroom()
+{
+    std::printf ("Ryder 237 classroom\n");
+    const RoomModel empty = makeFactoryPreset ("Classroom (Ryder 237)");
+    const RoomModel full = makeFactoryPreset ("Classroom (Ryder 237, 75% occupied)");
+    Scene shell;
+    shell.solids.push_back (empty.scene.solids.front());
+    const auto ms = buildAcousticMesh (shell, empty.materials);
+    constexpr double in = 0.0254;
+    // 30 x 20 ft x 108 in + window reveal (220 x 9 x 72 in) + back-door recess (36 x 8 x 84 in) - column (20 x 10 x 108 in)
+    const double expected = (360.0 * 240 * 108 + 220.0 * 9 * 72 + 36.0 * 8 * 84 - 20.0 * 10 * 108) * in * in * in;
+    check (ms.warnings.empty() && std::abs (ms.volume - expected) < 1e-6,
+           "shell with window reveal, door recess, flush door and column is watertight",
+           fmt ("V = %.4f m3 (expected %.4f)", ms.volume, expected));
+    check (ms.isInsideAir ({ 40 * in, -4 * in, 40 * in }) && ! ms.isInsideAir ({ 40 * in, -4 * in, 95 * in }),
+           "air in the door recess, solid wall above the door head");
+    check (ms.isInsideAir ({ -4.5 * in, 120 * in, 70 * in }) && ! ms.isInsideAir ({ -4.5 * in, 120 * in, 20 * in }),
+           "air in the window reveal, solid wall below the sill");
+    int heads = 0;
+    for (auto& s : full.scene.solids) heads += s.name.find (" head") != std::string::npos && s.name.rfind ("Student", 0) == 0;
+    int emptyHeads = 0;
+    for (auto& s : empty.scene.solids) emptyHeads += s.name.rfind ("Student", 0) == 0;
+    check (heads == 26 && emptyHeads == 0, "75% occupied: 26 seated students + the listener = 27 of 36 chairs", fmt ("%.0f students", heads));
+    const auto mf = buildAcousticMesh (full.scene, full.materials);
+    bool listenersFree = true;
+    for (auto& l : full.listeners) listenersFree = listenersFree && mf.isInsideAir (l.position);
+    check (mf.warnings.empty() && listenersFree, "occupied room: closed mesh, every listener in free air");
+}
+
+void testUnitParsing()
+{
+    std::printf ("Typed lengths with units\n");
+    using U = acoustics::Units;
+    struct Case { const char* text; double metres; };
+    const Case cases[] = { { "12' 6\"", 3.81 }, { "12 ft 6 in", 3.81 }, { "150 in", 3.81 }, { "150\"", 3.81 },
+                           { "3.81 m", 3.81 }, { "381 cm", 3.81 }, { "3810 mm", 3.81 }, { "9 feet", 2.7432 } };
+    bool ok = true;
+    std::string bad;
+    for (auto& c : cases)
+    {
+        double m = 0;
+        if (! U::parseLength (c.text, false, m) || std::abs (m - c.metres) > 1e-9) { ok = false; bad += std::string (c.text) + " "; }
+    }
+    double dummy = 0;
+    check (ok && ! U::parseLength ("abc", false, dummy) && ! U::parseLength ("3 parsecs", false, dummy),
+           "12'6\", 150 in, 3.81 m, 381 cm ... all parse to the same length", bad);
+}
+
 } // namespace
 
 int main()
@@ -492,6 +597,9 @@ int main()
     testMaterialModels();
     testPresets();
     testDetailedGeometry();
+    testSpeakerLowCut();
+    testClassroom();
+    testUnitParsing();
     std::printf ("\n%d checks, %d failures\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

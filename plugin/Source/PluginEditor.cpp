@@ -120,7 +120,7 @@ public:
         g.setColour (colours::muted);
         g.setFont (uiFont (12.0f));
         const auto& e = proc.getEngine();
-        g.drawFittedText ("Volume " + juce::String (e.getVolume(), 2) + " m3   |   Schroeder f " + juce::String ((int) e.getSchroederFrequency())
+        g.drawFittedText ("Volume " + acoustics::Units::volume (e.getVolume()) + "   |   Schroeder f " + juce::String ((int) e.getSchroederFrequency())
                               + " Hz\nBelow f_S the room is modal: geometric acoustics is approximate.",
                           infoArea, juce::Justification::topLeft, 3);
     }
@@ -420,6 +420,17 @@ public:
         seatBox.onChange = [this] { if (seatBox.getSelectedItemIndex() >= 0) editor.proc.setSeat (seatBox.getSelectedItemIndex()); };
         for (auto* c : { (juce::Component*) &prev, (juce::Component*) &next, (juce::Component*) &presetBox, (juce::Component*) &seatBox })
             addAndMakeVisible (c);
+        unitsButton.setTooltip ("Display units: click to switch between feet and metres");
+        unitsButton.onClick = [this]
+        {
+            using U = acoustics::Units;
+            U::set (U::imperial() ? U::System::Metric : U::System::Imperial);
+            unitsButton.setButtonText (U::lengthUnit());
+            repaint();
+            listener.repaint();
+        };
+        unitsButton.setButtonText (acoustics::Units::lengthUnit());
+        addAndMakeVisible (unitsButton);
 
         for (auto* t : { &speakersTab, &listenerTab, &playerTab })
         {
@@ -534,6 +545,7 @@ public:
         footer = { 22, 604, kW - 44, 48 };
 
         viewport.setBounds (viewArea.reduced (6));
+        unitsButton.setBounds (viewArea.getRight() - 52, viewArea.getY() + 12, 40, 22);
         auto b = barArea.reduced (14, 18);
         const int bw = (b.getWidth() - 14) / 8;
         for (int i = 0; i < 8; ++i)
@@ -560,6 +572,7 @@ public:
     std::vector<std::unique_ptr<BarSlider>> bars;
     std::vector<std::unique_ptr<SliderAtt>> atts;
     juce::TextButton prev { "<" }, next { ">" };
+    juce::TextButton unitsButton { "ft" };
     juce::ComboBox presetBox, seatBox;
     juce::TextButton speakersTab { "Speakers" }, listenerTab { "Listener" }, playerTab { "Player" };
     juce::Viewport speakerScroll;

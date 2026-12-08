@@ -6,7 +6,13 @@ RoomViewport::RoomViewport()
 {
     setOpaque (true);
     setRepaintsOnMouseActivity (false);
+    unitsListener = Units::addListener ([safe = juce::Component::SafePointer<RoomViewport> (this)]
+    {
+        if (safe != nullptr) safe->repaint();
+    });
 }
+
+RoomViewport::~RoomViewport() { Units::removeListener (unitsListener); }
 
 void RoomViewport::setRoom (const rc::RoomModel* r)
 {
@@ -102,7 +108,7 @@ void RoomViewport::drawDimensions (juce::Graphics& g, const View& v) const
         g.setColour (col);
         g.drawArrow ({ (pa + pb) * 0.5f, pa }, 1.2f, 6.0f, 6.0f);
         g.drawArrow ({ (pa + pb) * 0.5f, pb }, 1.2f, 6.0f, 6.0f);
-        const juce::String txt = juce::String (value, 2) + " m";
+        const juce::String txt = Units::lengthShort (value);
         g.setFont (uiFont (11.0f, true));
         const float w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), txt) + 10.0f;
         const auto m = (pa + pb) * 0.5f;
@@ -300,8 +306,7 @@ void RoomViewport::paint (juce::Graphics& g)
     if (showDimensions)
     {
         const auto e = shellMax - shellMin;
-        const juce::String txt = juce::String (e.x, 2) + " x " + juce::String (e.y, 2) + " x " + juce::String (e.z, 2) + " m   "
-                                 + juce::String (shellVolume, shellVolume < 10 ? 1 : 0) + juce::String (juce::CharPointer_UTF8 (" m\xc2\xb3"));
+        const juce::String txt = Units::dimensions (e.x, e.y, e.z) + "   " + Units::volume (shellVolume);
         g.setFont (uiFont (11.5f, true));
         const int w = (int) juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), txt) + 16;
         juce::Rectangle<float> box (6.0f, 6.0f, (float) w, 20.0f);

@@ -330,6 +330,7 @@ Solid makeExtrusionZ (const std::string& name, SolidRole role,
         std::sort (v.begin(), v.end(), [] (const NicheGeo& x, const NicheGeo& y) { return x.w.offset < y.w.offset; });
 
     auto at = [] (Vec3 p, double z) { return Vec3 { p.x, p.y, z }; };
+    auto push = [] (std::vector<int>& v, int id) { if (v.empty() || (v.back() != id && v.front() != id)) v.push_back (id); };
     std::vector<int> ceilingIdx, floorIdx;
     for (int i = 0; i < n; ++i)
     {
@@ -339,33 +340,48 @@ Solid makeExtrusionZ (const std::string& name, SolidRole role,
         const std::string wallName = i < (int) walls.size() ? walls[(size_t) i].name : "Wall " + std::to_string (i + 1);
         const std::string wallMat = i < (int) walls.size() ? walls[(size_t) i].materialId : (walls.empty() ? "" : walls.front().materialId);
 
-        // wall: bottom edge, up the far end, back along the top with a notch per niche, down the near end
-        std::vector<int> w { vid (at (pa, z0)), vid (at (pb, z0)), vid (at (pb, z1)) };
+        // wall: along the bottom with a notch per floor niche, up the far end, back along the top with a
+        // notch per ceiling niche, down the near end (one simple polygon)
         auto& ns = perEdge[(size_t) i];
+        auto fromFloor = [] (const NicheGeo& g) { return g.w.topZ > 0; };
+        std::vector<int> w;
+        push (w, vid (at (pa, z0)));
+        for (auto& g : ns)
+            if (fromFloor (g))
+                for (Vec3 p : { at (g.q0, z0), at (g.q0, g.w.topZ), at (g.q1, g.w.topZ), at (g.q1, z0) }) push (w, vid (p));
+        push (w, vid (at (pb, z0)));
+        push (w, vid (at (pb, z1)));
         for (auto it = ns.rbegin(); it != ns.rend(); ++it)
-        {
-            w.push_back (vid (at (it->q1, z1)));
-            w.push_back (vid (at (it->q1, it->w.bottomZ)));
-            w.push_back (vid (at (it->q0, it->w.bottomZ)));
-            w.push_back (vid (at (it->q0, z1)));
-        }
-        w.push_back (vid (at (pa, z1)));
+            if (! fromFloor (*it))
+                for (Vec3 p : { at (it->q1, z1), at (it->q1, it->w.bottomZ), at (it->q0, it->w.bottomZ), at (it->q0, z1) }) push (w, vid (p));
+        push (w, vid (at (pa, z1)));
         face (w, wallName, wallMat);
 
-        floorIdx.push_back (vid (at (pa, z0)));
-        ceilingIdx.push_back (vid (at (pa, z1)));
+        push (floorIdx, vid (at (pa, z0)));
+        push (ceilingIdx, vid (at (pa, z1)));
         for (auto& g : ns)
         {
-            const double zb = g.w.bottomZ;
+            const bool fl = fromFloor (g);
+            const double zLo = fl ? z0 : g.w.bottomZ, zHi = fl ? g.w.topZ : z1;
             const std::string nm = g.w.name.empty() ? "Niche" : g.w.name;
             const std::string side = g.w.sideMaterial.empty() ? wallMat : g.w.sideMaterial;
-            face ({ vid (at (g.q0, zb)), vid (at (g.q1, zb)), vid (at (g.b1, zb)), vid (at (g.b0, zb)) }, nm + " sill",
+            const std::string back = g.w.backMaterial.empty() ? wallMat : g.w.backMaterial;
+            auto& cap = fl ? floorIdx : ceilingIdx;   // the floor / ceiling polygon gets the niche's footprint
+            const double zCap = fl ? z0 : z1;
+            if (g.w.depth <= 0)
+            {
+                // flush patch in the wall plane (its corners are added to the floor / ceiling outline)
+                face ({ vid (at (g.q0, zLo)), vid (at (g.q1, zLo)), vid (at (g.q1, zHi)), vid (at (g.q0, zHi)) }, nm, back);
+                for (Vec3 p : { g.q0, g.q1 }) push (cap, vid (at (p, zCap)));
+                continue;
+            }
+            const double zs = fl ? zHi : zLo;   // sill (window) or head / soffit (door)
+            face ({ vid (at (g.q0, zs)), vid (at (g.q1, zs)), vid (at (g.b1, zs)), vid (at (g.b0, zs)) }, nm + (fl ? " head" : " sill"),
                   g.w.sillMaterial.empty() ? side : g.w.sillMaterial);
-            face ({ vid (at (g.b0, zb)), vid (at (g.b1, zb)), vid (at (g.b1, z1)), vid (at (g.b0, z1)) }, nm,
-                  g.w.backMaterial.empty() ? wallMat : g.w.backMaterial);
-            face ({ vid (at (g.q0, zb)), vid (at (g.b0, zb)), vid (at (g.b0, z1)), vid (at (g.q0, z1)) }, nm + " side", side);
-            face ({ vid (at (g.q1, zb)), vid (at (g.b1, zb)), vid (at (g.b1, z1)), vid (at (g.q1, z1)) }, nm + " side", side);
-            for (Vec3 p : { g.q0, g.b0, g.b1, g.q1 }) ceilingIdx.push_back (vid (at (p, z1)));
+            face ({ vid (at (g.b0, zLo)), vid (at (g.b1, zLo)), vid (at (g.b1, zHi)), vid (at (g.b0, zHi)) }, nm, back);
+            face ({ vid (at (g.q0, zLo)), vid (at (g.b0, zLo)), vid (at (g.b0, zHi)), vid (at (g.q0, zHi)) }, nm + " side", side);
+            face ({ vid (at (g.q1, zLo)), vid (at (g.b1, zLo)), vid (at (g.b1, zHi)), vid (at (g.q1, zHi)) }, nm + " side", side);
+            for (Vec3 p : { g.q0, g.b0, g.b1, g.q1 }) push (cap, vid (at (p, zCap)));
         }
     }
     face (floorIdx, floor.name, floor.materialId);

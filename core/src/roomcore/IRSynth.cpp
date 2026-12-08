@@ -68,10 +68,10 @@ const FracDelayTable& fracTable()
 struct Biquad
 {
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-    static Biquad butter (double fc, double fs, bool highpass)
+    static Biquad butter (double fc, double fs, bool highpass, double Q = 0.70710678118)
     {
         const double w0 = 2.0 * kPi * std::clamp (fc, 1.0, 0.49 * fs) / fs;
-        const double cw = std::cos (w0), alpha = std::sin (w0) / (2.0 * 0.70710678118);
+        const double cw = std::cos (w0), alpha = std::sin (w0) / (2.0 * Q);
         const double a0 = 1.0 + alpha;
         Biquad q;
         if (highpass) { q.b0 = (1 + cw) / 2; q.b1 = -(1 + cw); q.b2 = (1 + cw) / 2; }
@@ -94,13 +94,39 @@ struct Biquad
     }
 };
 
+/** Samples an LR4 section needs to ring out (about -80 dB after ~2.5 / fc). */
+int crossoverTailSamples (const Speaker& spk, double fs)
+{
+    double fc = 1e9;
+    if (spk.highPassHz > 0) fc = std::min (fc, spk.highPassHz);
+    if (spk.lowPassHz > 0 && spk.lowPassHz < 0.45 * fs) fc = std::min (fc, spk.lowPassHz);
+    return fc < 1e8 ? (int) std::ceil (3.0 / fc * fs) : 0;
+}
+
 void applyCrossover (const Speaker& spk, double fs, std::vector<float>& x)
 {
     if (x.empty()) return;
+    // the IIR response must not be cut off at the end of a short buffer (a direct-sound buffer ends a
+    // few samples after the last arrival: truncating the high-pass ringing would leave the bass in)
+    x.resize (x.size() + (size_t) crossoverTailSamples (spk, fs), 0.0f);
     if (spk.highPassHz > 0)
     {
-        const auto q = Biquad::butter (spk.highPassHz, fs, true);
-        q.process (x); q.process (x);   // LR4 = two cascaded Butterworth 2nd-order sections
+        switch (spk.highPassShape)
+        {
+            case HighPassShape::Crossover:   // LR4 = two cascaded Butterworth 2nd-order sections
+            {
+                const auto q = Biquad::butter (spk.highPassHz, fs, true);
+                q.process (x); q.process (x);
+                break;
+            }
+            case HighPassShape::Vented:      // 4th-order Butterworth (B4 vented-box alignment)
+                Biquad::butter (spk.highPassHz, fs, true, 0.54119610).process (x);
+                Biquad::butter (spk.highPassHz, fs, true, 1.30656296).process (x);
+                break;
+            case HighPassShape::Sealed:      // 2nd-order Butterworth (closed box, Qtc = 0.707)
+                Biquad::butter (spk.highPassHz, fs, true).process (x);
+                break;
+        }
     }
     if (spk.lowPassHz > 0 && spk.lowPassHz < 0.45 * fs)
     {

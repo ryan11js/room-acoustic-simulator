@@ -251,7 +251,9 @@ void MaterialsPanel::updateInfo()
     t << s (m.name) << "\n";
     t << "Category: " << s (m.category) << "\n";
     t << "Data: " << rc::toString (m.method) << ", " << rc::toString (m.incidence) << "\n";
-    if (m.thicknessMm > 0) t << "Thickness: " << m.thicknessMm << " mm\n";
+    if (m.thicknessMm > 0)
+        t << "Thickness: " << (acoustics::Units::imperial() ? juce::String (m.thicknessMm / 25.4, 2) + " in (" + juce::String (m.thicknessMm) + " mm)"
+                                                            : juce::String (m.thicknessMm) + " mm") << "\n";
     if (m.densityKgM3 > 0) t << "Density: " << m.densityKgM3 << " kg/m^3\n";
     t << "\nBand     alpha   s     loss\n";
     for (int b = 0; b < rc::kNumBands; ++b)

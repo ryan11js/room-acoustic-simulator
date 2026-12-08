@@ -29,6 +29,25 @@ inline std::unique_ptr<juce::PropertyComponent> number (const juce::String& name
                                    });
 }
 
+/** Length shown in the current display unit (ft / m; in / cm when small). Typed input may carry its
+    own unit (12'6", 150 in, 3.2 m, 45 cm); a bare number uses the display unit. */
+inline std::unique_ptr<juce::PropertyComponent> length (const juce::String& name, std::function<double()> getMetres,
+                                                        std::function<void (double)> setMetres, bool small = false)
+{
+    using U = acoustics::Units;
+    const int dec = small ? 2 : (U::imperial() ? 2 : 3);
+    return std::make_unique<Text> (name,
+        [getMetres, small, dec] { const double v = getMetres(); return juce::String (small ? U::toDisplaySmall (v) : U::toDisplay (v), dec); },
+        [setMetres, small] (const juce::String& t) { double m = 0; if (U::parseLength (t, small, m)) setMetres (m); });
+}
+
+/** "X (ft, +right)" with the current unit. */
+inline juce::String withUnit (const juce::String& base, const juce::String& hint = {}, bool small = false)
+{
+    const auto u = small ? acoustics::Units::smallUnit() : acoustics::Units::lengthUnit();
+    return base + " (" + u + (hint.isEmpty() ? juce::String() : ", " + hint) + ")";
+}
+
 class Choice : public juce::ChoicePropertyComponent
 {
 public:

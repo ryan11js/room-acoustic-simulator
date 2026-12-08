@@ -7,6 +7,10 @@ out/
 # generated renders (recreated by `ctest`: music demos + analysis figures)
 output/
 roomcli-out/
+# per-room IR WAVs + CSVs from `roomcli render --out figures` (dev.bat option 7); keep the
+# top-level material/SBIR CSVs and the paper figures (scripts/paper_figures.py -> figures/paper/)
+figures/*/
+!figures/paper/
 
 # third-party / not redistributable
 ThirdParty/JUCE/
@@ -16,3 +20,7 @@ Sp26 - Acoustics and Psychoacoustics Project_docx.pdf
 
 # personal reference
 room_pic.png
+
+# in-room measurements (regenerate with roomcli sweep / measure)
+sweep_L_R_both.wav
+measurement/*.wav

@@ -100,7 +100,9 @@ MainComponent::MainComponent() : inspector (doc)
     setLookAndFeel (&lnf);
     juce::LookAndFeel::setDefaultLookAndFeel (&lnf);
 
-    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton, &simulateButton }) addAndMakeVisible (b);
+    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton, &simulateButton, &settingsButton }) addAndMakeVisible (b);
+    settingsButton.setTooltip ("Display units (feet / metres)");
+    settingsButton.onClick = [this] { showSettingsMenu(); };
     templateBox.setTextWhenNothingSelected ("Open template...");
     int id = 1;
     for (auto& n : rc::factoryPresetNames()) templateBox.addItem (s (n), id++);
@@ -380,6 +382,25 @@ void MainComponent::paint (juce::Graphics& g)
     }
 }
 
+void MainComponent::showSettingsMenu()
+{
+    using U = acoustics::Units;
+    juce::PopupMenu units;
+    units.addItem (1, "Feet and inches (ft, in, ft" + juce::String (juce::CharPointer_UTF8 ("\xc2\xb3")) + ", F)", true, U::imperial());
+    units.addItem (2, "Metres (m, cm, m" + juce::String (juce::CharPointer_UTF8 ("\xc2\xb3")) + ", C)", true, ! U::imperial());
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Display units");
+    menu.addSubMenu ("Units", units);
+    menu.addSeparator();
+    menu.addItem (3, "Typed lengths may carry a unit: 12'6\", 150 in, 3.2 m, 45 cm", false, false);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&settingsButton), [this] (int r)
+    {
+        if (r == 1) U::set (U::System::Imperial);
+        if (r == 2) U::set (U::System::Metric);
+        repaint();
+    });
+}
+
 void MainComponent::resized()
 {
     auto r = getLocalBounds();
@@ -395,6 +416,8 @@ void MainComponent::resized()
     simulateButton.setBounds (bar.removeFromRight (narrow ? 96 : 110));
     bar.removeFromRight (6);
     qualityBox.setBounds (bar.removeFromRight (narrow ? 130 : 170));
+    bar.removeFromRight (6);
+    settingsButton.setBounds (bar.removeFromRight (narrow ? 74 : 84));
     bar.removeFromRight (16);
     templateBox.setBounds (bar.removeFromLeft (juce::jmin (bar.getWidth(), 260)));
 

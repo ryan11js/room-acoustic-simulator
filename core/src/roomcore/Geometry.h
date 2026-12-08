@@ -75,7 +75,10 @@ struct WallNiche
     int edge = 0;
     double offset = 0, width = 0, bottomZ = 0, depth = 0;
     std::string name;
-    std::string backMaterial, sideMaterial, sillMaterial;
+    std::string backMaterial, sideMaterial, sillMaterial;   // sill = bottom (ceiling niche) or head (floor niche)
+    double topZ = 0;   // > 0: the niche rises from the FLOOR to topZ (door recess) and bottomZ is ignored;
+                       // 0: it runs from bottomZ up to the ceiling (window well). depth = 0 makes a flush
+                       // patch: only the back face, in the wall plane (e.g. a door flush with the wall)
 };
 Solid makeExtrusionZ (const std::string& name, SolidRole role,
                       const std::vector<std::pair<double, double>>& planXY, double z0, double z1,

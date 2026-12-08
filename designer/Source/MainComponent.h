@@ -51,6 +51,8 @@ private:
     juce::TextButton newButton { "New" }, openButton { "Open..." }, saveButton { "Save" }, saveAsButton { "Save as..." };
     juce::ComboBox templateBox, qualityBox;
     juce::TextButton simulateButton { "Simulate" };
+    juce::TextButton settingsButton { "Settings" };
+    void showSettingsMenu();
     juce::String simStatus;
     float simProgress = 0;
 

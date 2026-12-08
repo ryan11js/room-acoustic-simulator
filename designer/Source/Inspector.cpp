@@ -20,8 +20,11 @@ Inspector::Inspector (RoomDocument& d) : doc (d)
     preview.setXRange (50, 10000);
     preview.setYRange (0, 1);
     preview.setAxisLabels ("Hz", "alpha");
+    unitsListener = acoustics::Units::addListener ([this] { rebuild(); });
     rebuild();
 }
+
+Inspector::~Inspector() { acoustics::Units::removeListener (unitsListener); }
 
 void Inspector::setSelection (const Pick& p)
 {
@@ -87,13 +90,16 @@ void Inspector::addRoomProperties (juce::Array<juce::PropertyComponent*>& c)
                             [this, &r] (bool b) { r.settings.finiteReflectors = b; edited(); }));
     c.add (props::number ("Shoebox ISM time (s)", [&r] { return r.settings.shoeboxIsmTimeS; }, [this, &r] (double v) { r.settings.shoeboxIsmTimeS = juce::jlimit (0.02, 1.0, v); edited(); }, 3).release());
     c.add (props::number ("Rays per speaker", [&r] { return (double) r.settings.rayCount; }, [this, &r] (double v) { r.settings.rayCount = juce::jlimit (0, 2000000, (int) v); edited(); }, 0).release());
-    c.add (props::number ("Receiver radius (m, 0=auto)", [&r] { return r.settings.receiverRadiusM; }, [this, &r] (double v) { r.settings.receiverRadiusM = juce::jlimit (0.0, 1.0, v); edited(); }, 3).release());
-    c.add (props::number ("Temperature (C)", [&r] { return r.settings.temperatureC; }, [this, &r] (double v) { r.settings.temperatureC = juce::jlimit (-20.0, 50.0, v); edited(); }, 1).release());
+    c.add (props::length (props::withUnit ("Receiver radius", "0=auto", true), [&r] { return r.settings.receiverRadiusM; }, [this, &r] (double v) { r.settings.receiverRadiusM = juce::jlimit (0.0, 1.0, v); edited(); }, true).release());
+    c.add (props::number ("Temperature (" + acoustics::Units::temperatureUnit() + ")", [&r] { return acoustics::Units::temperatureToDisplay (r.settings.temperatureC); },
+                          [this, &r] (double v) { r.settings.temperatureC = juce::jlimit (-20.0, 50.0, acoustics::Units::temperatureFromDisplay (v)); edited(); }, 1).release());
     c.add (props::number ("Humidity (%)", [&r] { return r.settings.humidityPct; }, [this, &r] (double v) { r.settings.humidityPct = juce::jlimit (1.0, 100.0, v); edited(); }, 0).release());
 
     const auto mesh = rc::buildAcousticMesh (r.scene, r.materials);
-    c.add (props::info ("Volume", juce::String (mesh.volume, 2) + " m3").release());
-    c.add (props::info ("Surface area", juce::String (mesh.totalArea, 2) + " m2, " + juce::String ((int) mesh.surfaces.size()) + " surfaces").release());
+    c.add (props::info ("Volume", acoustics::Units::volume (mesh.volume)).release());
+    c.add (props::info ("Size (W x D x H)", acoustics::Units::dimensions (mesh.boundsMax.x - mesh.boundsMin.x, mesh.boundsMax.y - mesh.boundsMin.y,
+                                                                         mesh.boundsMax.z - mesh.boundsMin.z)).release());
+    c.add (props::info ("Surface area", acoustics::Units::area (mesh.totalArea) + ", " + juce::String ((int) mesh.surfaces.size()) + " surfaces").release());
     juce::String ismText ("shoebox lattice (Allen & Berkley)");
     if (! mesh.isShoebox)
     {
@@ -177,20 +183,20 @@ void Inspector::addSolidProperties (juce::Array<juce::PropertyComponent*>& c)
 
     for (int axis = 0; axis < 3; ++axis)
     {
-        const char* names[] = { "Move X by (m)", "Move Y by (m)", "Move Z by (m)" };
-        c.add (props::number (names[axis], [] { return 0.0; }, [this, solid, axis] (double v)
+        const char* names[] = { "Move X by", "Move Y by", "Move Z by" };
+        c.add (props::length (props::withUnit (names[axis]), [] { return 0.0; }, [this, solid, axis] (double v)
         {
             rc::Vec3 off;
             off[axis] = v;
             rc::translateSolid (solid(), off);
             edited();
-        }, 3).release());
+        }).release());
     }
 
     std::string rep;
     const bool closed = rc::isWatertight (solid(), &rep);
     c.add (props::info ("Topology", closed ? juce::String ("closed (watertight)") : s (rep)).release());
-    c.add (props::info ("Volume", juce::String (std::abs (rc::signedVolume (solid())), 3) + " m3").release());
+    c.add (props::info ("Volume", acoustics::Units::volume (std::abs (rc::signedVolume (solid())))).release());
     c.add (props::info ("Faces / vertices", juce::String ((int) solid().faces.size()) + " / " + juce::String ((int) solid().vertices.size())).release());
 
     c.add (new props::Button ("", "Duplicate solid", [this, si]
@@ -242,7 +248,7 @@ void Inspector::addFaceProperties (juce::Array<juce::PropertyComponent*>& c)
 
     const auto poly = rc::facePolygon (room.scene.solids[(size_t) si], face());
     const auto n = rc::polygonNormal (poly);
-    c.add (props::info ("Area", juce::String (0.5 * rc::length (n), 3) + " m2").release());
+    c.add (props::info ("Area", acoustics::Units::area (0.5 * rc::length (n), 2)).release());
     c.add (props::info ("Air-side normal", vec (rc::normalize (n))).release());
     if (auto* m = room.findMaterial (face().materialId))
     {
@@ -272,20 +278,23 @@ void Inspector::addSpeakerProperties (juce::Array<juce::PropertyComponent*>& c)
         structureChanged ({ Pick::Speaker, -1, -1, sel.index, {} });   // refresh crossover fields
     }));
     c.add (new props::Choice ("Input routing", routings(), [spk] { return (int) spk().routing; }, [this, spk] (int v) { spk().routing = (rc::SpeakerRouting) v; edited(); }));
-    const char* axes[] = { "X (m, +right)", "Y (m, +forward)", "Z (m, +up)" };
+    const char* axes[] = { "X", "Y", "Z" };
+    const char* hints[] = { "+right", "+forward", "+up" };
     for (int a = 0; a < 3; ++a)
-        c.add (props::number (axes[a], [spk, a] { return spk().position[a]; }, [this, spk, a] (double v) { spk().position[a] = v; edited(); }, 3).release());
+        c.add (props::length (props::withUnit (axes[a], hints[a]), [spk, a] { return spk().position[a]; }, [this, spk, a] (double v) { spk().position[a] = v; edited(); }).release());
     c.add (props::number ("Aim yaw (deg, +left)", [spk] { return spk().yawDeg; }, [this, spk] (double v) { spk().yawDeg = v; edited(); }, 1).release());
     c.add (props::number ("Aim pitch (deg, +up)", [spk] { return spk().pitchDeg; }, [this, spk] (double v) { spk().pitchDeg = juce::jlimit (-90.0, 90.0, v); edited(); }, 1).release());
     c.add (props::number ("Gain (dB)", [spk] { return spk().gainDb; }, [this, spk] (double v) { spk().gainDb = juce::jlimit (-40.0, 20.0, v); edited(); }, 1).release());
     c.add (props::number ("Delay (ms)", [spk] { return spk().delayMs; }, [this, spk] (double v) { spk().delayMs = juce::jlimit (0.0, 100.0, v); edited(); }, 2).release());
     c.add (new props::Bool ("Polarity", "Inverted", [spk] { return spk().invertPolarity; }, [this, spk] (bool b) { spk().invertPolarity = b; edited(); }));
-    c.add (props::number ("High-pass LR4 (Hz, 0=off)", [spk] { return spk().highPassHz; }, [this, spk] (double v) { spk().highPassHz = juce::jlimit (0.0, 20000.0, v); edited(); }, 0).release());
+    c.add (props::number ("High-pass (Hz, 0=off)", [spk] { return spk().highPassHz; }, [this, spk] (double v) { spk().highPassHz = juce::jlimit (0.0, 20000.0, v); edited(); }, 0).release());
+    c.add (new props::Choice ("High-pass shape", { "LR4 crossover (-6 dB at f)", "Vented box, 24 dB/oct (-3 dB at f)", "Sealed box, 12 dB/oct (-3 dB at f)" },
+                              [spk] { return (int) spk().highPassShape; }, [this, spk] (int v) { spk().highPassShape = (rc::HighPassShape) v; edited(); }));
     c.add (props::number ("Low-pass LR4 (Hz, 0=off)", [spk] { return spk().lowPassHz; }, [this, spk] (double v) { spk().lowPassHz = juce::jlimit (0.0, 20000.0, v); edited(); }, 0).release());
-    c.add (props::number ("Piston radius (m, 0=type)", [spk] { return spk().radiusM; }, [this, spk] (double v) { spk().radiusM = juce::jlimit (0.0, 0.5, v); edited(); }, 3).release());
-    c.add (props::info ("Effective radius", juce::String (spk().effectiveRadius() * 100.0, 1) + " cm (beams above ~"
+    c.add (props::length (props::withUnit ("Piston radius", "0=type", true), [spk] { return spk().radiusM; }, [this, spk] (double v) { spk().radiusM = juce::jlimit (0.0, 0.5, v); edited(); }, true).release());
+    c.add (props::info ("Effective radius", acoustics::Units::small (spk().effectiveRadius(), 2) + " (beams above ~"
                          + juce::String ((int) (rc::kSpeedOfSound / (2.0 * rc::kPi * spk().effectiveRadius()))) + " Hz, ka = 1)").release());
-    c.add (props::number ("Coax tweeter radius (m, 0=none)", [spk] { return spk().coaxTweeterRadiusM; }, [this, spk] (double v) { spk().coaxTweeterRadiusM = juce::jlimit (0.0, 0.1, v); edited(); }, 3).release());
+    c.add (props::length (props::withUnit ("Coax tweeter radius", "0=none", true), [spk] { return spk().coaxTweeterRadiusM; }, [this, spk] (double v) { spk().coaxTweeterRadiusM = juce::jlimit (0.0, 0.1, v); edited(); }, true).release());
     c.add (props::number ("Coax crossover (Hz)", [spk] { return spk().coaxCrossoverHz; }, [this, spk] (double v) { spk().coaxCrossoverHz = juce::jlimit (500.0, 20000.0, v); edited(); }, 0).release());
 
     c.add (new props::Button ("", "Aim at active listener", [this, spk]
@@ -326,9 +335,10 @@ void Inspector::addListenerProperties (juce::Array<juce::PropertyComponent*>& c)
     heading = "Listener: " + s (lis().name);
 
     c.add (new props::Text ("Name", [lis] { return s (lis().name); }, [this, lis] (const juce::String& t) { lis().name = t.toStdString(); edited(); }));
-    const char* axes[] = { "X (m, +right)", "Y (m, +forward)", "Z (m, +up, ear height)" };
+    const char* axes[] = { "X", "Y", "Z" };
+    const char* hints[] = { "+right", "+forward", "+up, ear height" };
     for (int a = 0; a < 3; ++a)
-        c.add (props::number (axes[a], [lis, a] { return lis().position[a]; }, [this, lis, a] (double v) { lis().position[a] = v; edited(); }, 3).release());
+        c.add (props::length (props::withUnit (axes[a], hints[a]), [lis, a] { return lis().position[a]; }, [this, lis, a] (double v) { lis().position[a] = v; edited(); }).release());
     c.add (props::number ("Facing yaw (deg, +left)", [lis] { return lis().yawDeg; }, [this, lis] (double v) { lis().yawDeg = v; edited(); }, 1).release());
     c.add (new props::Button ("", "Duplicate seat", [this, i]
     {

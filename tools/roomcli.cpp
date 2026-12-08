@@ -5,9 +5,13 @@
 //   roomcli render <preset name | file.room> [--out DIR] [--quality draft|normal|high] [--sr 48000]
 //   roomcli materials [--out DIR]
 //   roomcli sbir [--out DIR]
+//   roomcli paths <preset|file> [--seat N|name] [--top 20]     direct sound (ITD/ILD) + strongest reflections
+//   roomcli sweep [--out sweep.wav]                             test signal for an in-room measurement
+//   roomcli measure <recording> --preset <room> [--seat N]      measured vs simulated seat
 //   roomcli demo [--music FILE] [--out output] [--seconds 60] [--quality draft|normal|high] [--format flac|wav]
 //                [--segment 20] [--segment-len 10] [--no-analysis] [--only "Preset name"]
 #include "DemoFigures.h"
+#include "Measurement.h"
 
 #include <roomcore/AirAbsorption.h>
 #include <cstdio>
@@ -490,6 +494,126 @@ int cmdSbir (const juce::StringArray& a)
     std::printf ("Wrote sbir_halfspace.csv and sbir_studio_sub_distance.csv to %s\n", dir.getFullPathName().toRawUTF8());
     return 0;
 }
+
+// ---------------------------------------------------------------------------------------------
+// paths: what one seat actually receives - the direct sound of every speaker (distance, angle,
+// per-ear delay and level = ITD / ILD), the strongest early reflections (via which surfaces), and
+// the direct / early / late energy split per octave (omni), i.e. where "clarity" comes from.
+int cmdPaths (const juce::StringArray& a)
+{
+    if (a.size() < 2) { std::printf ("usage: roomcli paths <preset|file> [--seat N|name] [--top 20] [--quality q]\n"); return 1; }
+    RoomModel room;
+    if (! loadRoom (a[1], room)) return 1;
+    SimSettings st = room.settings;
+    if (a.contains ("--quality")) st.rayCount = rayCountFor (qualityFrom (arg (a, "--quality", "draft")));
+    if (a.contains ("--scattering"))
+        for (auto& solid : room.scene.solids)
+            for (auto& f : solid.faces) f.scatteringOverride = arg (a, "--scattering", "0.1").getDoubleValue();
+    auto sim = simulateRoom (room, &st);
+    for (auto& w : sim->warnings) std::printf ("WARNING: %s\n", w.c_str());
+    int li = 0;
+    const auto seatArg = arg (a, "--seat", "1");
+    if (seatArg.containsOnly ("0123456789")) li = juce::jlimit (0, sim->numListeners - 1, seatArg.getIntValue() - 1);
+    else
+        for (int i = 0; i < sim->numListeners; ++i)
+            if (juce::String (room.listeners[(size_t) i].name).containsIgnoreCase (seatArg)) { li = i; break; }
+    const int top = arg (a, "--top", "20").getIntValue();
+    const auto& L = room.listeners[(size_t) li];
+    std::printf ("%s - seat '%s' at (%.2f, %.2f, %.2f) m, facing %.0f deg\n", room.name.c_str(), L.name.c_str(),
+                 L.position.x, L.position.y, L.position.z, L.yawDeg);
+    {
+        const auto plan = planGeneralIsm (sim->mesh, st);
+        int minor = 0;
+        for (auto f : plan.minor) minor += f ? 1 : 0;
+        std::printf ("%d solids (%d obstacles), %d surfaces: %d large (ISM order %d), %d small (order %d)\n",
+                     (int) room.scene.solids.size(), (int) room.scene.solids.size() - 1, (int) sim->mesh.surfaces.size(),
+                     (int) sim->mesh.surfaces.size() - minor, plan.order, minor, plan.minorOrder);
+    }
+
+    auto surfName = [&] (int s) { return s >= 0 && s < (int) sim->mesh.surfaces.size() ? sim->mesh.surfaces[(size_t) s].name : std::string ("?"); };
+    auto db = [] (double x) { return x > 1e-12 ? 20.0 * std::log10 (x) : -240.0; };
+    const int show[4] = { 1, 4, 6, 7 };   // 125 Hz, 1 kHz, 4 kHz, 8 kHz
+
+    for (int s = 0; s < sim->numSpeakers; ++s)
+    {
+        const auto& spk = room.speakers[(size_t) s];
+        const auto& pr = sim->pair (s, li);
+        const SoundPath* direct = nullptr;
+        for (auto& p : pr.paths) if (p.order == 0) direct = &p;
+        std::printf ("\n== %s (%s)\n", spk.name.c_str(), toString (spk.routing));
+        if (direct == nullptr) { std::printf ("   direct sound BLOCKED\n"); }
+        double refAmp = 0;
+        if (direct != nullptr)
+        {
+            double az, el;
+            azElFromDir (direct->arrival, az, el);
+            double rel = std::fmod (az - L.yawDeg + 540.0, 360.0) - 180.0;
+            const double offAxis = radToDeg (std::acos (std::clamp (dot (normalize (L.position - spk.position), spk.aim()), -1.0, 1.0)));
+            EarGain eg[2];
+            receiverResponse (ReceiverMode::Binaural, L.position, L.yawDeg, *direct, eg);
+            refAmp = direct->amplitude[4];
+            std::printf ("   direct: %.3f m, %.3f ms, from az %+.1f el %+.1f deg (re head), %.1f deg off the speaker axis\n",
+                         direct->distanceM, direct->delayS * 1000, rel, el, offAxis);
+            std::printf ("   level re 1 m on-axis   125 %+5.1f  1k %+5.1f  4k %+5.1f  8k %+5.1f dB\n",
+                         db (direct->amplitude[1]), db (direct->amplitude[4]), db (direct->amplitude[6]), db (direct->amplitude[7]));
+            std::printf ("   ears: ITD (L-R) %+.3f ms;  ILD L-R  125 %+5.1f  1k %+5.1f  4k %+5.1f  8k %+5.1f dB\n",
+                         (eg[0].delayOffsetS - eg[1].delayOffsetS) * 1000,
+                         db (eg[0].gain[1] / eg[1].gain[1]), db (eg[0].gain[4] / eg[1].gain[4]),
+                         db (eg[0].gain[6] / eg[1].gain[6]), db (eg[0].gain[7] / eg[1].gain[7]));
+            std::printf ("   ear gain re diffuse field: L 1k %+5.1f 8k %+5.1f | R 1k %+5.1f 8k %+5.1f dB\n",
+                         db (eg[0].gain[4]), db (eg[0].gain[7]), db (eg[1].gain[4]), db (eg[1].gain[7]));
+        }
+        std::vector<const SoundPath*> early;
+        for (auto& p : pr.paths) if (p.order > 0) early.push_back (&p);
+        std::sort (early.begin(), early.end(), [] (auto* x, auto* y) { return x->amplitude[4] > y->amplitude[4]; });
+        std::printf ("   strongest reflections (%d of %d):  delay re direct, level re direct at 125 / 1k / 4k / 8k\n",
+                     std::min (top, (int) early.size()), (int) early.size());
+        for (int i = 0; i < std::min (top, (int) early.size()); ++i)
+        {
+            const auto* p = early[(size_t) i];
+            std::string via;
+            for (int v : p->via) if (v >= 0) via += (via.empty() ? "" : " > ") + surfName (v);
+            const double t0 = direct ? direct->delayS : 0.0;
+            const double r0 = refAmp > 0 ? refAmp : 1.0;
+            std::printf ("   %+7.2f ms  o%d ", (p->delayS - t0) * 1000, p->order);
+            for (int b : show) std::printf (" %+6.1f", db (p->amplitude[(size_t) b] / (direct ? direct->amplitude[(size_t) b] : r0)));
+            std::printf ("   %s\n", via.c_str());
+        }
+    }
+
+    // energy split at the seat, first speaker alone (omni receiver; with two speakers an omni at the
+    // exact centre would show their comb filter instead of the room)
+    IRSynthesizer synth;
+    SynthParams sp;
+    sp.listener = li;
+    sp.mode = ReceiverMode::Omni;
+    const auto res = synth.synthesize (*sim, room, sp);
+    MixSettings dOnly; dOnly.earlyGain = 0; dOnly.lateGain = 0;
+    MixSettings eOnly; eOnly.directGain = 0; eOnly.lateGain = 0;
+    MixSettings lOnly; lOnly.directGain = 0; lOnly.earlyGain = 0;
+    for (auto* m : { &dOnly, &eOnly, &lOnly })
+        for (int s = 0; s < sim->numSpeakers; ++s) m->speakerGains.push_back (s == 0 ? 1.0 : 0.0);
+    auto d = mixAllSpeakers (res, dOnly)[0], e = mixAllSpeakers (res, eOnly)[0], l = mixAllSpeakers (res, lOnly)[0];
+    const size_t n = std::max ({ d.size(), e.size(), l.size() });
+    for (auto* x : { &d, &e, &l }) x->resize (n, 0.0f);   // same FFT resolution for all three
+    auto bandEnergy = [&] (const std::vector<float>& x)
+    {
+        BandArray out {};
+        const auto bands = splitIntoBands (x, sp.sampleRate);
+        for (int b = 0; b < kNumBands; ++b) out[(size_t) b] = signalEnergy (bands[(size_t) b]);
+        return out;
+    };
+    const auto Ed = bandEnergy (d), Ee = bandEnergy (e), El = bandEnergy (l);
+    std::printf ("\nEnergy at the seat from '%s' alone (omni), dB re its direct sound:\n"
+                 "  band   early   late   direct-to-reflected\n", room.speakers.front().name.c_str());
+    for (int b = 0; b < kNumBands; ++b)
+    {
+        auto r = [&] (double x) { return Ed[(size_t) b] > 0 && x > 0 ? 10.0 * std::log10 (x / Ed[(size_t) b]) : -99.0; };
+        std::printf ("  %-5s %+6.1f %+6.1f   %+6.1f\n", kBandLabels[(size_t) b], r (Ee[(size_t) b]), r (El[(size_t) b]),
+                     -r (Ee[(size_t) b] + El[(size_t) b]));
+    }
+    return 0;
+}
 } // namespace
 
 int main (int argc, char* argv[])
@@ -501,6 +625,9 @@ int main (int argc, char* argv[])
     {
         std::printf ("roomcli list | export-factory <dir> | render <preset|file> [--out DIR] [--quality draft|normal|high] [--sr N]\n"
                      "        | materials [--out DIR] | sbir [--out DIR]\n"
+                     "        | paths <preset|file> [--seat N|name] [--top 20] [--scattering s]\n"
+                     "        | sweep [--out sweep_L_R_both.wav]\n"
+                     "        | measure <recording> --preset <room> [--seat N|name] [--out DIR] [--quality q]\n"
                      "        | demo [--music test_music.mp3] [--out output] [--seconds 60|0=full] [--quality q] [--format flac|wav]\n");
         return 0;
     }
@@ -523,6 +650,9 @@ int main (int argc, char* argv[])
     if (a[0] == "render") return cmdRender (a);
     if (a[0] == "materials") return cmdMaterials (a);
     if (a[0] == "sbir") return cmdSbir (a);
+    if (a[0] == "paths") return cmdPaths (a);
+    if (a[0] == "sweep") return measure::cmdSweep (a);
+    if (a[0] == "measure") return measure::cmdMeasure (a);
     if (a[0] == "demo") return cmdDemo (a);
     std::printf ("Unknown command '%s'\n", a[0].toRawUTF8());
     return 1;

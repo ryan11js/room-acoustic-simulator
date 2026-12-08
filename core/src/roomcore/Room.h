@@ -11,9 +11,14 @@ namespace rc
 {
 enum class SpeakerType { Tweeter, Midrange, FullRange, Woofer, Subwoofer };
 enum class SpeakerRouting { Left, Right, Mono, Sub };   // which plugin input feeds the driver
+/** Shape of the low cut at highPassHz. A crossover to a subwoofer is LR4 (-6 dB at f, sums flat with
+    an LR4 low-pass). A speaker's own bass roll-off is the box alignment: vented = 4th-order
+    Butterworth (B4, 24 dB/oct), sealed = 2nd-order Butterworth (12 dB/oct), both -3 dB at f. */
+enum class HighPassShape { Crossover, Vented, Sealed };
 
 const char* toString (SpeakerType);
 const char* toString (SpeakerRouting);
+const char* toString (HighPassShape);
 
 struct Speaker
 {
@@ -25,7 +30,8 @@ struct Speaker
     double delayMs = 0;
     bool invertPolarity = false;
     SpeakerRouting routing = SpeakerRouting::Mono;
-    double highPassHz = 0;             // 0 = off (LR4)
+    double highPassHz = 0;             // 0 = off
+    HighPassShape highPassShape = HighPassShape::Crossover;
     double lowPassHz = 0;              // 0 = off (LR4)
     double radiusM = 0;                // effective piston radius, 0 = type default
     double coaxTweeterRadiusM = 0;     // > 0: coaxial / whizzer tweeter radiates above coaxCrossoverHz

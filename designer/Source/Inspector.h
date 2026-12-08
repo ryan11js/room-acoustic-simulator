@@ -7,6 +7,7 @@ class Inspector : public juce::Component
 {
 public:
     explicit Inspector (RoomDocument& d);
+    ~Inspector() override;
 
     void setSelection (const Pick& p);
     void rebuild();
@@ -37,4 +38,5 @@ private:
     juce::PropertyPanel panel;
     acoustics::ui::PlotComponent preview;
     bool showPreview = false;
+    int unitsListener = 0;
 };

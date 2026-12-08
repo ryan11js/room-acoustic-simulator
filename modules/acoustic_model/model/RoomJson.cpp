@@ -195,6 +195,8 @@ juce::var RoomJson::toVar (const rc::RoomModel& room)
         o->setProperty ("invert", s.invertPolarity);
         o->setProperty ("routing", toString (s.routing));
         o->setProperty ("highPassHz", s.highPassHz);
+        if (s.highPassShape != rc::HighPassShape::Crossover)
+            o->setProperty ("highPassShape", s.highPassShape == rc::HighPassShape::Vented ? "vented" : "sealed");
         o->setProperty ("lowPassHz", s.lowPassHz);
         o->setProperty ("radiusM", s.radiusM);
         if (s.coaxTweeterRadiusM > 0)
@@ -312,6 +314,11 @@ bool RoomJson::fromVar (const juce::var& v, rc::RoomModel& room, juce::String& e
             s.invertPolarity = (bool) o->getProperty ("invert");
             s.routing = routingFromString (o->getProperty ("routing").toString());
             s.highPassHz = num (o, "highPassHz", 0);
+            {
+                const auto shape = o->getProperty ("highPassShape").toString();
+                s.highPassShape = shape == "vented" ? rc::HighPassShape::Vented
+                                : shape == "sealed" ? rc::HighPassShape::Sealed : rc::HighPassShape::Crossover;
+            }
             s.lowPassHz = num (o, "lowPassHz", 0);
             s.radiusM = num (o, "radiusM", 0);
             s.coaxTweeterRadiusM = num (o, "coaxTweeterRadiusM", 0);

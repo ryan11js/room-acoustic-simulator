@@ -19,6 +19,7 @@ struct SoundPath
     Vec3 arrival;                // unit vector from listener TOWARD the (image) source, world frame
     Vec3 imagePosition;          // image-source position (for exact capsule distances)
     int order = 0;               // number of reflections (0 = direct sound)
+    std::array<int, 4> via { -1, -1, -1, -1 };   // mesh surfaces hit, source side first (general ISM, first 4)
 };
 
 /** Energy (squared-pressure) arrivals per 1 ms bin and octave band, for one listener. */

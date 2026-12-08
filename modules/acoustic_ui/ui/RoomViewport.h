@@ -20,6 +20,7 @@ public:
     };
 
     RoomViewport();
+    ~RoomViewport() override;
 
     /** Non-owning. Call roomChanged() after editing the model. */
     void setRoom (const rc::RoomModel* room);
@@ -75,6 +76,7 @@ private:
     rc::Vec3 boundsMin, boundsMax, shellMin, shellMax;
     double shellVolume = 0;
     bool showDimensions = true;
+    int unitsListener = 0;
 
     double yaw = -35.0, pitch = 28.0, distance = 8.0, fovDeg = 45.0;
     rc::Vec3 target;

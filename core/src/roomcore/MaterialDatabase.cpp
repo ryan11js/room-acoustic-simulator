@@ -173,6 +173,21 @@ std::vector<Material> buildLibrary()
                         I::Random, M::Estimate, 28, 650, kEstimate, "", "Free-standing small objects: furniture scattering (edge diffraction).", 0xffb88a58));
     v.push_back (make6 ("plastic_chair", "Plastic chair shell (polypropylene)", "Polymer", { 0.03, 0.04, 0.04, 0.05, 0.05, 0.05 }, furn,
                         I::Random, M::Estimate, 4, 900, kEstimate, "", "", 0xff3d4f6e));
+    v.push_back (make6 ("carpet_thin_glued", "Thin commercial carpet, glued to concrete", "Fabric", { 0.02, 0.04, 0.08, 0.20, 0.35, 0.40 }, scatteringFlat (0.1),
+                        I::Random, M::Handbook, 6, 0, kHandbook, "",
+                        "Low-pile loop carpet glued straight to the slab (no pad): hard underneath, absorbs only at high "
+                        "frequencies.", 0xff5b6470));
+    v.push_back (make6 ("projection_screen", "Pull-down projection screen (matte vinyl)", "Polymer", { 0.10, 0.10, 0.08, 0.06, 0.05, 0.05 }, hard,
+                        I::Random, M::Estimate, 1, 0, kEstimate, "",
+                        "Thin vinyl sheet a few cm in front of the wall: nearly transparent below ~500 Hz, so at low "
+                        "frequencies it stands in for the board behind it (transmission is not modelled).", 0xffeceff1));
+    v.push_back (make6 ("piano_case", "Upright piano case (wood)", "Wood", { 0.20, 0.15, 0.10, 0.08, 0.07, 0.07 }, furn,
+                        I::Random, M::Estimate, 20, 0, kEstimate, "", "Wood panels and a resonant soundboard: some LF absorption.", 0xff3b2a20));
+    v.push_back (make6 ("person_seated", "Seated person (box model)", "People", { 0.08, 0.13, 0.21, 0.24, 0.26, 0.26 }, furn,
+                        I::Random, M::Estimate, 0, 0, kEstimate, "",
+                        "Per m^2 of a 4-box body model (thighs, torso, head, shins, ~1.9 m^2 of box surface): one seated "
+                        "student in light clothing then adds ~0.15 / 0.25 / 0.4 / 0.45 / 0.5 / 0.5 m^2 Sabine (125 Hz - 4 kHz), "
+                        "the usual range of per-person absorption tables.", 0xffd8a47f));
 
     // bedroom furnishings
     v.push_back (make6 ("laminate_floor", "Laminate / vinyl plank, floating", "Wood", { 0.08, 0.06, 0.05, 0.05, 0.05, 0.05 }, hard,

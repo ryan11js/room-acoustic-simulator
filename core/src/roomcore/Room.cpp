@@ -30,6 +30,17 @@ const char* toString (SpeakerRouting r)
     return "?";
 }
 
+const char* toString (HighPassShape s)
+{
+    switch (s)
+    {
+        case HighPassShape::Crossover: return "LR4 crossover";
+        case HighPassShape::Vented:    return "Vented box (24 dB/oct)";
+        case HighPassShape::Sealed:    return "Sealed box (12 dB/oct)";
+    }
+    return "?";
+}
+
 double defaultDriverRadius (SpeakerType t)
 {
     switch (t)

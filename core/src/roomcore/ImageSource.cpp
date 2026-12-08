@@ -254,6 +254,7 @@ void generalPaths (const AcousticMesh& mesh, const Speaker& spk, const std::vect
             p.order = node.order;
             p.imagePosition = node.position;
             p.arrival = normalize (node.position - Lpos);
+            for (int j = 0; j < std::min (chainLen, 4); ++j) p.via[(size_t) j] = chainSurf[chainLen - 1 - j];
             for (int b = 0; b < kNumBands; ++b)
                 p.amplitude[(size_t) b] = refl[(size_t) b] * dir[(size_t) b] * airA[(size_t) b] / dist;
             paths.push_back (p);

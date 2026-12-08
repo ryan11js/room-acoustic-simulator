@@ -20,6 +20,10 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include <functional>
+#include <map>
+#include <mutex>
+
 #include <roomcore/Room.h>
 #include <roomcore/Engine.h>
 #include <roomcore/IRSynth.h>
@@ -34,3 +38,4 @@
 #include "model/RoomJson.h"
 #include "model/PresetLibrary.h"
 #include "model/Export.h"
+#include "model/Units.h"

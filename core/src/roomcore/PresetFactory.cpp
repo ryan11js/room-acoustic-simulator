@@ -1,5 +1,8 @@
 #include "roomcore/PresetFactory.h"
 
+#include <algorithm>
+#include <cstdint>
+
 namespace rc
 {
 void aimSpeakerAt (Speaker& s, const Vec3& target)
@@ -391,72 +394,160 @@ RoomModel tiledBathroom()
 }
 
 // ---------------------------------------------------------------------------------------------
-/** Chair: seat + backrest shells (the 5-star rolling base is acoustically negligible and omitted).
-    (x, y) = seat centre, the student faces +Y. */
-void addChair (RoomModel& m, const std::string& name, double x, double y)
+/** Small deterministic random generator for preset layouts (same layout on every build). */
+struct LayoutRng
 {
-    m.scene.solids.push_back (obstacleBox (name + " seat", { x - 0.22, y - 0.21, 0.44 }, { x + 0.22, y + 0.21, 0.48 }, "plastic_chair"));
-    m.scene.solids.push_back (obstacleBox (name + " back", { x - 0.22, y - 0.26, 0.58 }, { x + 0.22, y - 0.23, 0.96 }, "plastic_chair"));
-}
+    std::uint32_t state;
+    double uniform() { state = state * 1664525u + 1013904223u; return (state >> 8) * (1.0 / 16777216.0); }
+    double range (double lo, double hi) { return lo + (hi - lo) * uniform(); }
+};
 
-RoomModel classroom()
+/** Ryder Hall 237 from the measured sketch (all plan dimensions in inches).
+    Plan coordinates: x from the window wall to the right, y from the board (front) wall towards the
+    back. World: X = x, Y = 240 in - y (seated students face +Y), Z up.
+    occupied = 75 % of the 36 chairs taken: 26 seated students (box bodies) + the listener. */
+RoomModel classroom (bool occupied)
 {
-    // ASSUMED dimensions - measure the real room and edit these (or the room in the Designer)
-    const double W = 9.0, D = 8.0, H = 2.85;       // width (x), depth (y, board at y = D), drop-ceiling height
-    const double sill = 0.90, head = 2.30;         // window band on the left wall
+    constexpr double in = 0.0254;
+    constexpr double Dy = 240.0;                  // 20 ft side walls; the back wall is 30 ft (360 in)
+    const double H = 108.0 * in;                  // drop ceiling
+    auto P = [&] (double x, double y) { return std::pair<double, double> { x * in, (Dy - y) * in }; };
+    auto at = [&] (double x, double y, double zIn) { return Vec3 { x * in, (Dy - y) * in, zIn * in }; };
+    // box from a plan rectangle and heights, all in inches
+    auto planBox = [&] (const std::string& name, double x0, double y0, double x1, double y1, double z0, double z1, const std::string& mat)
+    {
+        return obstacleBox (name, at (x0, y1, z0), at (x1, y0, z1), mat);
+    };
 
     RoomModel m;
-    m.name = "Classroom (Ryder 237)";
-    m.description = "Classroom after Ryder Hall 237 (dimensions ASSUMED 9.0 x 8.0 x 2.85 m - measure and edit): "
-                    "drop ceiling of mineral-fibre tiles, window band along the left wall, sliding chalkboard at the "
-                    "front, painted block walls, vinyl floor. Nine wood-top tables with 2-3 plastic rolling chairs "
-                    "each (thin metal legs omitted). Two speakers high above the board aimed at the class. Empty room: "
-                    "students would add absorption.";
-    m.scene.solids.push_back (stripedRoom ("Classroom", W, D, H, { sill, head }, "vinyl_tile_floor", "ceiling_tile_mineral",
-        { "Back wall",  { "concrete_painted" } },
-        { "Front wall", { "concrete_painted" } },
-        { "Window wall", { "concrete_painted", "glass_window", "concrete_painted" } },
-        { "Right wall", { "concrete_painted" } }));
-    m.scene.solids.push_back (obstacleBox ("Sliding chalkboard", { 1.50, D - 0.06, 0.85 }, { 7.50, D - 0.001, 2.20 }, "chalkboard"));
-    m.scene.solids.push_back (obstacleBox ("Instructor desk", { 6.30, 6.20, 0.001 }, { 7.80, 6.90, 0.76 }, "laminate_tabletop"));
-    m.scene.solids.push_back (obstacleBox ("Door", { 7.55, 0.001, 0.001 }, { 8.45, 0.045, 2.10 }, "wood_door"));
+    m.name = occupied ? "Classroom (Ryder 237, 75% occupied)" : "Classroom (Ryder 237)";
+    m.description = std::string (occupied ? "Ryder Hall 237 with 75% of the chairs taken (27 of 36: 26 seated students + you). "
+                                          : "Ryder Hall 237, empty. ")
+        + "Measured: 30 x 20 ft (9.14 x 6.10 m), 108 in (2.74 m) drop ceiling of mineral-fibre tiles, thin carpet glued to "
+          "the slab, window band along the left wall (36 in sill to the ceiling, 9 in deep reveal), 20 x 10 in column in "
+          "the back wall, 190 in chalkboard (3 in deep) with a 96 x 60 in pull-down screen in front, two 18 x 12 x 12 in "
+          "JBL speakers above the screen corners aimed at the class, 12 tables (6 ft x 18 in) in 4 rows with 3 chairs "
+          "each, upright piano, teacher table with a computer, a recessed back door and a flush side door. Assumed: "
+          "painted block walls, board 48 in tall, 8 in door recess, speakers = 8 in two-way (vented, -3 dB at 65 Hz).";
 
-    // 3 x 3 tables (1.8 x 0.6 m tops), students face the board (+Y)
-    const double colX[3] = { 1.90, 4.50, 7.10 };
-    const double rowY[3] = { 5.20, 3.80, 2.40 };
-    const char* rowName[3] = { "front", "middle", "back" };
-    for (int r = 0; r < 3; ++r)
+    // ---- shell: front wall, right wall, back wall with the column, window wall
+    const std::vector<std::pair<double, double>> plan {
+        P (0, 0), P (360, 0), P (360, 240), P (190, 240), P (190, 230), P (170, 230), P (170, 240), P (0, 240) };
+    const std::string wall = "concrete_painted";
+    const std::vector<ExtrusionEdge> walls {
+        { "Front wall (board)", wall }, { "Right wall", wall }, { "Back wall (right)", wall }, { "Column side", wall },
+        { "Column face", wall }, { "Column side", wall }, { "Back wall (left)", wall }, { "Window wall", wall } };
+    std::vector<WallNiche> niches;
+    {
+        WallNiche win;   // window band: 10 in from the front and back walls, 36 in sill up to the ceiling
+        win.edge = 7; win.offset = 10.0 * in; win.width = 220.0 * in; win.bottomZ = 36.0 * in; win.depth = 9.0 * in;
+        win.name = "Windows"; win.backMaterial = "glass_window"; win.sideMaterial = wall; win.sillMaterial = wall;
+        niches.push_back (win);
+        WallNiche back;  // back door (x 22-58 in) in an 8 in recess; edge 6 runs from x = 170 towards x = 0
+        back.edge = 6; back.offset = (170.0 - 58.0) * in; back.width = 36.0 * in; back.topZ = 84.0 * in; back.depth = 8.0 * in;
+        back.name = "Back door (recessed)"; back.backMaterial = "wood_door"; back.sideMaterial = wall; back.sillMaterial = wall;
+        niches.push_back (back);
+        WallNiche side;  // side door flush with the right wall, 4 in from the back corner
+        side.edge = 1; side.offset = 200.0 * in; side.width = 36.0 * in; side.topZ = 84.0 * in; side.depth = 0.0;
+        side.name = "Side door (flush)"; side.backMaterial = "wood_door";
+        niches.push_back (side);
+    }
+    m.scene.solids.push_back (makeExtrusionZ ("Classroom", SolidRole::Shell, plan, 0.0, H, walls,
+                                              { "Floor (thin carpet on slab)", "carpet_thin_glued" },
+                                              { "Drop ceiling", "ceiling_tile_mineral" }, niches));
+
+    // ---- front of the room
+    m.scene.solids.push_back (planBox ("Chalkboard (47 + 96 + 47 in)", 85, 0.05, 275, 3.0, 34, 82, "chalkboard"));
+    m.scene.solids.push_back (planBox ("Projection screen (pulled down)", 132, 4.0, 228, 4.75, 44, 104, "projection_screen"));
+    m.scene.solids.push_back (planBox ("Teacher table", 296, 10, 356, 40, 29, 30, "laminate_tabletop"));
+    m.scene.solids.push_back (planBox ("Teacher monitor", 315, 14, 337, 15.5, 34, 48, "plastic_hard"));
+    m.scene.solids.push_back (planBox ("Teacher computer (tower)", 346, 16, 354, 34, 0.1, 17, "appliance_metal"));
+    // upright piano against the right wall, keyboard towards the room: shallow upper case + keyboard shelf
+    m.scene.solids.push_back (planBox ("Piano case", 345, 88, 358, 146, 0.1, 48, "piano_case"));
+    m.scene.solids.push_back (planBox ("Piano keyboard", 336, 89, 344.9, 145, 25, 30, "piano_case"));
+
+    // ---- 4 rows x 3 tables (72 x 18 in, 1 in wood top at 28 in), from 36 in off the window wall
+    const double rowY[4] = { 64, 103, 142, 181 };   // front edge of each row
+    const char* rowName[4] = { "Row 1 (front)", "Row 2", "Row 3", "Row 4 (back)" };
+    for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 3; ++c)
         {
-            const std::string t = std::string ("Table ") + rowName[r] + " " + std::to_string (c + 1);
-            m.scene.solids.push_back (obstacleBox (t, { colX[c] - 0.90, rowY[r] - 0.30, 0.72 }, { colX[c] + 0.90, rowY[r] + 0.30, 0.75 }, "laminate_tabletop"));
-            const int chairs = (c == 1) ? 2 : 3;   // 2-3 chairs per table (24 total)
-            for (int k = 0; k < chairs; ++k)
-            {
-                const double x = colX[c] + (chairs == 3 ? (k - 1) * 0.58 : (k - 0.5) * 0.70);
-                addChair (m, t + " chair " + std::to_string (k + 1), x, rowY[r] - 0.62);
-            }
+            const double x0 = 36.0 + c * 72.5;
+            m.scene.solids.push_back (planBox (std::string (rowName[r]) + " table " + std::to_string (c + 1),
+                                               x0, rowY[r], x0 + 72.0, rowY[r] + 18.0, 28, 29, "laminate_tabletop"));
         }
 
-    const Vec3 classCentre { 4.5, 3.8, 1.15 };
-    auto L = makeSpeaker ("spk_l", "Speaker L (above board)", SpeakerType::FullRange, SpeakerRouting::Left, { 2.20, D - 0.15, 2.60 });
-    auto R = makeSpeaker ("spk_r", "Speaker R (above board)", SpeakerType::FullRange, SpeakerRouting::Right, { 6.80, D - 0.15, 2.60 });
+    // ---- 36 chairs, 3 per table, scattered a little (position and angle); the listener seats stay straight
+    struct Seat { double x, y, yaw; bool listener; };
+    std::vector<Seat> seats;
+    LayoutRng rng { 237u };
+    auto isListenerSeat = [] (int r, int c, int k)
+    {
+        return (r == 0 && c == 1 && k == 1) || (r == 1 && c == 0 && k == 0) || (r == 3 && c == 1 && k == 1) || (r == 3 && c == 2 && k == 2);
+    };
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 3; ++c)
+            for (int k = 0; k < 3; ++k)
+            {
+                const double x = 36.0 + c * 72.5 + 12.0 + 24.0 * k, y = rowY[r] + 29.0;   // seat centre
+                const double dx = rng.range (-3, 3), dy = rng.range (-3, 6), yaw = rng.range (-15, 15);
+                if (isListenerSeat (r, c, k)) seats.push_back ({ x, y, 0.0, true });
+                else seats.push_back ({ x + dx, y + dy, yaw, false });
+            }
+    // which chairs are taken: 26 of the 32 non-listener chairs (+ the listener = 27 of 36 = 75 %)
+    std::vector<int> candidates;
+    for (int i = 0; i < (int) seats.size(); ++i) if (! seats[(size_t) i].listener) candidates.push_back (i);
+    for (int i = (int) candidates.size() - 1; i > 0; --i)
+        std::swap (candidates[(size_t) i], candidates[(size_t) std::min (i, (int) (rng.uniform() * (i + 1)))]);
+    std::vector<bool> taken (seats.size(), false);
+    if (occupied)
+        for (int i = 0; i < 26; ++i) taken[(size_t) candidates[(size_t) i]] = true;
+
+    for (size_t i = 0; i < seats.size(); ++i)
+    {
+        const auto& st = seats[i];
+        const std::string nm = "Chair " + std::to_string (i + 1);
+        const Vec3 pivot = at (st.x, st.y, 0);
+        std::vector<Solid> parts;
+        // 16 x 16 in perforated plastic back (the 18 x 18 in mesh seat is acoustically open: omitted)
+        parts.push_back (planBox (nm + " back", st.x - 8, st.y + 9, st.x + 8, st.y + 10, 20, 36, "plastic_chair"));
+        if (taken[i])
+        {
+            const std::string p = "Student " + std::to_string (i + 1), body = "person_seated";
+            parts.push_back (planBox (p + " thighs", st.x - 7, st.y - 12, st.x + 7, st.y + 6, 18.3, 24, body));
+            parts.push_back (planBox (p + " shins", st.x - 6, st.y - 13, st.x + 6, st.y - 9, 0.3, 18.2, body));
+            parts.push_back (planBox (p + " torso", st.x - 7.5, st.y - 3, st.x + 7.5, st.y + 6, 24.3, 41, body));
+            parts.push_back (planBox (p + " head", st.x - 3.5, st.y - 2, st.x + 3.5, st.y + 5, 41.5, 50.5, body));
+        }
+        for (auto& sol : parts)
+        {
+            if (st.yaw != 0) rotateSolidZ (sol, pivot, st.yaw);
+            m.scene.solids.push_back (sol);
+        }
+    }
+
+    // ---- two JBL speakers at the top corners of the screen, 18 in wide (landscape), aimed at the class
+    const Vec3 classCentre = at (144, 150, 46);
+    auto L = makeSpeaker ("spk_l", "JBL L (above board)", SpeakerType::FullRange, SpeakerRouting::Left, at (113, 14, 99));
+    auto R = makeSpeaker ("spk_r", "JBL R (above board)", SpeakerType::FullRange, SpeakerRouting::Right, at (247, 14, 99));
     for (auto* s : { &L, &R })
     {
-        s->radiusM = 0.065;
-        s->coaxTweeterRadiusM = 0.013;
-        s->coaxCrossoverHz = 2500;
-        s->highPassHz = 70;
+        s->radiusM = 0.085;               // 8 in woofer (assumed for an 18 x 12 x 12 in two-way box)
+        s->coaxTweeterRadiusM = 0.0127;   // 1 in dome beside it (treated as on the same axis)
+        s->coaxCrossoverHz = 2000;
+        s->highPassHz = 65;
+        s->highPassShape = HighPassShape::Vented;
         aimSpeakerAt (*s, classCentre);
     }
     m.speakers = { L, R };
 
-    const double ear = 1.15;   // seated
-    m.listeners = { makeListener ("front_c", "Front row, centre", { 4.50 - 0.35, rowY[0] - 0.62, ear }),
-                    makeListener ("mid_win", "Middle row, window side", { colX[0] - 0.58, rowY[1] - 0.62, ear }),
-                    makeListener ("back_c", "Back row, centre", { 4.50 + 0.35, rowY[2] - 0.62, ear }),
-                    makeListener ("back_door", "Back row, door side", { colX[2] + 0.58, rowY[2] - 0.62, ear }),
-                    makeListener ("teacher", "Instructor at the board", { 4.50, D - 0.90, 1.65 }, 180) };
+    auto ear = [&] (const Seat& st) { return at (st.x, st.y + 1.5, 46); };   // seated ear height 46 in (1.17 m)
+    auto seatOf = [&] (int r, int c, int k) { return seats[(size_t) (r * 9 + c * 3 + k)]; };
+    m.listeners = { makeListener ("front_c", "Front row, centre", ear (seatOf (0, 1, 1))),
+                    makeListener ("mid_win", "Middle row, window side", ear (seatOf (1, 0, 0))),
+                    makeListener ("back_c", "Back row, centre", ear (seatOf (3, 1, 1))),
+                    makeListener ("back_door", "Back row, door side", ear (seatOf (3, 2, 2))),
+                    makeListener ("teacher", "Instructor at the board", at (180, 36, 65), 180) };
     return m;
 }
 
@@ -570,16 +661,13 @@ RoomModel bedroom()
         s->radiusM = 0.032;              // 3 in woofer (effective cone radius)
         s->coaxTweeterRadiusM = 0.0095;  // 0.75 in dome
         s->coaxCrossoverHz = 3000;
-        s->highPassHz = 80;              // rated low-frequency limit
+        s->highPassHz = 80;              // rated low-frequency limit, taken as the -3 dB point
+        s->highPassShape = HighPassShape::Vented;   // ported box (assumed): 24 dB/oct below 80 Hz
         aimSpeakerAt (*s, ear);
         s->pitchDeg = 0;                 // sitting flat on the desk: tweeter axis horizontal, below ear height
-        // cabinet behind the front baffle (the driver point stays 1 cm in front of it)
-        const double cw = 5.5 * in, cd = 6.5 * in, ch = 8.6 * in;
-        Solid cab = makeBox (s->name + " cabinet", SolidRole::Obstacle,
-                             { s->position.x - cw / 2, s->position.y - 0.01 - cd, deskTop + 0.002 },
-                             { s->position.x + cw / 2, s->position.y - 0.01, deskTop + ch }, all (wood));
-        rotateSolidZ (cab, s->position, s->yawDeg);   // front face (+Y) turned to the aim direction
-        m.scene.solids.push_back (cab);
+        // The cabinet is NOT modelled as an obstacle: its baffle is already part of the speaker's
+        // directivity (flat on axis, omnidirectional at low frequencies). As geometry it would add a
+        // 0.06 ms "echo" of the direct sound (+4 dB mid boost) and shadow the wall behind the speaker.
     }
     m.speakers = { L, R };
 
@@ -599,7 +687,8 @@ RoomModel bedroom()
 std::vector<std::string> factoryPresetNames()
 {
     return { "Recording Studio", "Small Car", "Compact MPV (validation)", "Living Room", "Tiled Bathroom", "Lab Room (validation)",
-             "Classroom (Ryder 237)", "Foam-Treated Room (no bass traps)", "Bedroom (desk setup)" };
+             "Classroom (Ryder 237)", "Classroom (Ryder 237, 75% occupied)", "Foam-Treated Room (no bass traps)",
+             "Bedroom (desk setup)" };
 }
 
 RoomModel makeFactoryPreset (const std::string& name)
@@ -611,7 +700,8 @@ RoomModel makeFactoryPreset (const std::string& name)
     else if (name == "Living Room") m = livingRoom();
     else if (name == "Tiled Bathroom") m = tiledBathroom();
     else if (name == "Lab Room (validation)") m = labRoom();
-    else if (name == "Classroom (Ryder 237)") m = classroom();
+    else if (name == "Classroom (Ryder 237)") m = classroom (false);
+    else if (name == "Classroom (Ryder 237, 75% occupied)") m = classroom (true);
     else if (name == "Bedroom (desk setup)") m = bedroom();
     else if (name == "Foam-Treated Room (no bass traps)") m = foamRoom();
     else return m;

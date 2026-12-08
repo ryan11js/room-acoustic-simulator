@@ -6,7 +6,7 @@ Acoustic Space lets you hear a mix as it would sound in a specific virtual room,
 |---|---|
 | **Acoustic Space** (VST3 + Standalone) | Loads room presets (it can't edit them). You pick a seat, mute/solo/level the speakers, rotate your head, and use Valhalla-style controls: MIX, PREDELAY, DECAY, LO/HI CUT and DIRECT/EARLY/LATE. The **Player** tab plays an audio file through the room (drag & drop works), A/B-switches Room vs Dry, and renders a file to WAV/FLAC offline. |
 | **Room Designer** (app) | Builds and edits rooms, materials, speakers and seats. Shows material frequency-response curves and physical models, plus analysis plots for the paper. Includes live audition. Saved rooms appear in the plugin. |
-| **roomcli** | A command-line tool that renders figures, CSVs, IRs and music demos. |
+| **roomcli** | A command-line tool that renders figures, CSVs, IRs and music demos, and measures a real room with a sine sweep. |
 
 ## Build, test and install
 ```
@@ -43,11 +43,13 @@ scripts\install-vst3.ps1             copies the plugin to C:\Program Files\Commo
 - **Living Room**
 - **Tiled Bathroom:** tile to 1.2 m with drywall above, tub, vanity, toilet, door and towels; rings for about 0.9 s.
 - **Lab Room:** validation room, with measured materials.
-- **Classroom (Ryder 237):** drop ceiling, window wall, chalkboard, 9 tables and 24 chairs. Dimensions are assumed (9.0 × 8.0 × 2.85 m), so measure the room and edit them.
+- **Classroom (Ryder 237)** and **Classroom (Ryder 237, 75% occupied):** built from measured dimensions: 30 × 20 ft, 108 in drop ceiling, thin carpet on the slab, a window band with a 9 in reveal, a column in the back wall, chalkboard and pull-down screen, two JBL speakers above the screen, 12 tables in 4 rows, 36 chairs scattered a little, a piano, a teacher table, a recessed back door and a flush side door. The occupied version seats 26 students (box bodies) plus the listener, so 27 of 36 chairs are taken.
 - **Foam-Treated Room (no bass traps):** the old studio, kept as the "foam doesn't stop bass" example.
 - **Bedroom (desk setup):** a fully furnished bedroom traced from a hand-drawn plan (`room_pic.png`): L-shaped floor plan with doors, bed, rug, clothes rack and closet, washer/dryer, mini fridge, desk with two angled monitors and desktop speakers. Five seats, including the desk chair.
 
 The 3D view shows the room's width × depth × height and its volume.
+
+**Units:** lengths are shown in feet and inches by default. Switch to metres with **Settings → Units** in the Designer, or the **ft / m** button in the plugin's 3D view; the choice is shared. Typed lengths may carry their own unit (`12'6"`, `150 in`, `3.2 m`, `45 cm`). Room files are always stored in metres.
 
 User rooms are `.room` JSON files in `%APPDATA%\Prototype Audio\Acoustic Space\Rooms\`. Each file embeds the materials it uses.
 
@@ -60,7 +62,7 @@ User rooms are `.room` JSON files in `%APPDATA%\Prototype Audio\Acoustic Space\R
   - Early paths: per-band buffers with fractional-delay sinc kernels, then a zero-phase octave filterbank.
   - Late reverb: octave-band Gaussian noise matched to the ray energy (Ewert et al. 2025).
 - **Receivers:** binaural spherical-head model (Brown & Duda 1998), ORTF mic pair, or omni.
-- **Speakers:** piston directivity, LR4 crossovers, gain, delay and polarity, routed L/R/Mono/Sub into a true-stereo convolution.
+- **Speakers:** piston directivity, LR4 crossovers or a vented/sealed box roll-off, gain, delay and polarity, routed L/R/Mono/Sub into a true-stereo convolution. Don't model a speaker's own cabinet as an obstacle; its baffle is already part of the directivity (the simulator warns about this).
 - **Analysis:**
   - Decay times: T20, T30, EDT, compared with Sabine and Eyring predictions.
   - Clarity: C80, D50.
@@ -73,6 +75,16 @@ The physics core (`core/`) is plain C++20 with no JUCE dependency. `tests\RoomCo
 - the wall notch lands at c/(4d),
 - interaural time difference ≈ 0.61 ms,
 - the filterbank recombines to exactly 1.
+
+## Checking a room against the real one
+```
+roomcli paths "Bedroom (desk setup)" --seat 1       direct sound per speaker (delay, ITD, ILD) + strongest reflections
+roomcli sweep --out sweep.wav                       34 s test signal: left speaker, right speaker, both
+roomcli measure rec.wav --preset "Bedroom (desk setup)" --seat 1
+```
+1. Put a microphone (phone, USB or measurement mic) where your head would be, at ear height. Switch off the AC and fans.
+2. Record (WAV/FLAC, no noise suppression or auto gain), play `sweep.wav` through the speakers at a normal, fairly loud level, and stop a few seconds after it ends.
+3. `measure` deconvolves the recording into three impulse responses and prints measured vs simulated T20, EDT, C50 and C80 per octave, plus the left/right arrival-time difference. It writes `measurement/` (IRs, CSVs); `python scripts/paper_figures.py` then adds `fig14_measured_vs_simulated`.
 
 ## Coordinates
 - +X = right, +Y = forward, +Z = up, in metres.

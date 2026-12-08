@@ -33,4 +33,5 @@ set CLI=%BIN%\tools\roomcli_artefacts\Release\roomcli.exe
 "%CLI%" sbir --out figures
 for %%P in ("Recording Studio" "Small Car" "Compact MPV (validation)" "Living Room" "Tiled Bathroom" "Lab Room (validation)") do "%CLI%" render %%P --out figures --quality normal
 for %%S in (0.05 0.3 0.6) do "%CLI%" render "Compact MPV (validation)" --out figures --scattering %%S
+python "%~dp0paper_figures.py"
 exit /b 0
